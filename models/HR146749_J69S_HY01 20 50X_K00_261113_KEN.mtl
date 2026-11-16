@@ -1,5 +1,5 @@
 # ZW3D OBJ Exporter v2.1 - (c)2017 ZWCAD Software Co.
-# Created: 2026.10.29 16:10:32
+# Created: 2026.11.16 10:42:53
 
 newmtl material_000
  Ns 500
@@ -7,8 +7,8 @@ newmtl material_000
  Tr 0
  Tf 1 1 1
  illum 2
- Ka 0.2 0.2 0.4
- Kd 0.2 0.2 0.4
+ Ka 0.501961 0.25098 0.25098
+ Kd 0.501961 0.25098 0.25098
  Ks 1 1 1
 
 newmtl material_001
@@ -27,8 +27,8 @@ newmtl material_002
  Tr 0
  Tf 1 1 1
  illum 2
- Ka 1 1 0
- Kd 1 1 0
+ Ka 0 0 1
+ Kd 0 0 1
  Ks 1 1 1
 
 newmtl material_003
@@ -37,8 +37,8 @@ newmtl material_003
  Tr 0
  Tf 1 1 1
  illum 2
- Ka 0.501961 0.25098 0.25098
- Kd 0.501961 0.25098 0.25098
+ Ka 0.2 0.2 0.4
+ Kd 0.2 0.2 0.4
  Ks 1 1 1
 
 newmtl material_004
@@ -57,8 +57,8 @@ newmtl material_005
  Tr 0
  Tf 1 1 1
  illum 2
- Ka 1 0.501961 0.501961
- Kd 1 0.501961 0.501961
+ Ka 0 1 0
+ Kd 0 1 0
  Ks 1 1 1
 
 newmtl material_006
@@ -67,8 +67,8 @@ newmtl material_006
  Tr 0
  Tf 1 1 1
  illum 2
- Ka 0 1 0
- Kd 0 1 0
+ Ka 1 1 0
+ Kd 1 1 0
  Ks 1 1 1
 
 newmtl material_007
@@ -77,7 +77,27 @@ newmtl material_007
  Tr 0
  Tf 1 1 1
  illum 2
- Ka 0 0 1
- Kd 0 0 1
+ Ka 1 0 1
+ Kd 1 0 1
+ Ks 1 1 1
+
+newmtl material_008
+ Ns 500
+ d 1
+ Tr 0
+ Tf 1 1 1
+ illum 2
+ Ka 0 1 1
+ Kd 0 1 1
+ Ks 1 1 1
+
+newmtl material_009
+ Ns 500
+ d 1
+ Tr 0
+ Tf 1 1 1
+ illum 2
+ Ka 0.682353 0.819608 0.607843
+ Kd 0.682353 0.819608 0.607843
  Ks 1 1 1
 
