@@ -41,6 +41,11 @@ select.fs{background:var(--surface);border:1px solid var(--border);border-radius
 .btn-seisaku{display:inline-flex;align-items:center;gap:5px;background:var(--surface);color:var(--text2);border:1.5px solid var(--border);border-radius:7px;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer;font-family:'Noto Sans JP',sans-serif;box-shadow:var(--shadow);transition:background .2s,border-color .2s,color .2s}
 .btn-seisaku:hover{border-color:var(--warn);color:var(--warn)}
 .btn-seisaku.active{background:rgba(201,122,10,.12);border-color:var(--warn);color:var(--warn)}
+.btn-past{display:inline-flex;align-items:center;gap:5px;background:var(--surface);color:var(--text2);border:1.5px solid var(--border);border-radius:7px;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer;font-family:'Noto Sans JP',sans-serif;box-shadow:var(--shadow)}
+.btn-past:hover{border-color:var(--accent);color:var(--accent)}
+.btn-past.active{background:rgba(74,127,212,.12);border-color:var(--accent);color:var(--accent)}
+tbody tr.past-row td{background:rgba(128,128,128,.07);color:var(--text2)}
+.past-badge{display:inline-block;margin-left:4px;padding:0 5px;border-radius:8px;font-size:9px;font-weight:700;color:#fff;background:#8a94a6;white-space:nowrap}
 .table-wrapper{padding:0 18px 32px;overflow-x:auto}
 table{width:100%;border-collapse:collapse}
 thead tr{background:var(--surface2);border-top:1px solid var(--border);border-bottom:2px solid var(--border2)}
@@ -295,6 +300,7 @@ body.view-mode .url-3d-input{
   <select class="fs" id="sekkei-filter"><option value="">設計担当：全員</option></select>
   <select class="fs" id="eigyo-filter"><option value="">営業担当：全員</option></select>
   <button class="btn-seisaku" id="btn-seisaku" onclick="toggleSeisaku()">🙈 設計のみ工事を非表示</button>
+  <button class="btn-past" id="btn-past" onclick="togglePast()" title="出図済みの工事も表示します（納期後6か月まで）">📁 出図済みも表示</button>
   <button class="btn-csv"     onclick="openModal('csv')">📂 工事データ更新（CSV）</button>
 </div>
 <div id="fixed-thead" style="top:0">
@@ -676,10 +682,135 @@ function kubunClass(k){
 }
 function progCls(v){ return v==='○'?'p-maru':v==='△'?'p-sank':v==='✖'?'p-batu':v==='－'?'p-dash':''; }
 
+// ===== 出図済み工事（過去表示） =====
+// 出図済みの工事は、メタデータ（GAS）の特別なID「__done__<工事番号>」に
+// 工事の行データ(JSON)として保存する。コメント・進捗・外注・3Dは工事番号のまま残るので消えない。
+// 表示は「出図済みも表示」をONにしたときだけ。納期（なければ出図完了日）から6か月で表示されなくなる。
+const DONE_PREFIX = '__done__';
+const PAST_KEEP_MONTHS = 6;
+let showPast = false;
+
+function pastDateObj(s){
+  s = normDate(s||'');
+  const p = s.split('/'); if(p.length<3) return null;
+  const d = new Date(+p[0], +p[1]-1, +p[2]);
+  return isNaN(d.getTime()) ? null : d;
+}
+function todayStr(){
+  const n=new Date();
+  return `${n.getFullYear()}/${String(n.getMonth()+1).padStart(2,'0')}/${String(n.getDate()).padStart(2,'0')}`;
+}
+// 表示期限（納期 + 6か月。納期が無ければ出図完了日 + 6か月）
+function pastExpiry(p){
+  const base = pastDateObj(p.nouki) || pastDateObj(p.done);
+  if(!base) return null;
+  const e = new Date(base); e.setMonth(e.getMonth()+PAST_KEEP_MONTHS);
+  return e;
+}
+function isPastAlive(p){
+  const e = pastExpiry(p);
+  if(!e) return true;
+  const now = new Date(); now.setHours(0,0,0,0);
+  return e >= now;
+}
+// 保存済みの出図済み工事をすべて取得（期限切れも含む）
+function getAllPast(){
+  const activeIds = new Set(PROJ_DATA.map(p=>p.id));
+  const list = [];
+  Object.keys(comments).forEach(k=>{
+    if(!k.startsWith(DONE_PREFIX)) return;
+    const v = comments[k];
+    if(!v) return;
+    try{
+      const p = typeof v==='string' ? JSON.parse(v) : v;
+      if(!p || !p.id || activeIds.has(p.id)) return;
+      list.push({...p, kojino:p.id, chakushu:normDate(p.chakushu), nouki:normDate(p.nouki), _past:true});
+    }catch(e){}
+  });
+  return list;
+}
+// 表示対象の出図済み工事（期限内のみ）
+function getPastData(){ return getAllPast().filter(isPastAlive); }
+// 画面に出す全データ（出図済み表示OFFなら従来どおりPROJ_DATAのみ）
+function getDisplayData(){
+  if(!showPast) return PROJ_DATA;
+  return sortByDate([...PROJ_DATA, ...getPastData()]);
+}
+function pastRowFrom(p, done){
+  return {
+    id:p.id, hinshuu:p.hinshuu||'', kubun:p.kubun||'', nouki:normDate(p.nouki||''),
+    ryakusho:p.ryakusho||'', pjno:p.pjno||'', buhinmei:p.buhinmei||'',
+    chakushu:normDate(p.chakushu||''), hikitori:p.hikitori||'', eigyo:p.eigyo||'',
+    sekkei:p.sekkei||'', seisaku:p.seisaku||'', done:normDate(done||'')
+  };
+}
+// CSV反映時に、出図済みになった工事を保存する
+//  prevData : CSV反映前の工事一覧
+//  doneRows : CSV内の出図完了日がある行
+async function archiveDoneJobs(prevData, doneRows){
+  const activeIds = new Set(PROJ_DATA.map(p=>p.id));
+  const prevMap   = new Map((prevData||[]).map(p=>[p.id,p]));
+  const existing  = new Map(getAllPast().map(p=>[p.id,p]));
+  const changed   = [];
+  const setPast = (row)=>{
+    const key = DONE_PREFIX + row.id;
+    const json = JSON.stringify(row);
+    if(comments[key] === json) return;
+    comments[key] = json; changed.push(key);
+  };
+  // ① CSVで出図完了日が入った工事
+  (doneRows||[]).forEach(r=>{
+    if(!r.id || activeIds.has(r.id)) return;
+    const known = prevMap.has(r.id) || existing.has(r.id);
+    if(!known && !(r.hinshuu||'').includes('工事中')) return;
+    const base = prevMap.get(r.id) || existing.get(r.id) || {};
+    const row = pastRowFrom({...base, ...r}, r.done);
+    if(!isPastAlive(row)) return;
+    setPast(row);
+  });
+  // ② 前回まで表示されていて、今回のCSVから消えた工事（出図完了日が不明なら反映日）
+  (prevData||[]).forEach(p=>{
+    if(!p.id || activeIds.has(p.id)) return;
+    const key = DONE_PREFIX + p.id;
+    if(comments[key]) return;
+    const row = pastRowFrom(p, todayStr());
+    if(!isPastAlive(row)) return;
+    setPast(row);
+  });
+  // ③ 再び工事中に戻った工事・期限切れの工事は保存を消す
+  Object.keys(comments).forEach(k=>{
+    if(!k.startsWith(DONE_PREFIX) || !comments[k]) return;
+    const id = k.slice(DONE_PREFIX.length);
+    let alive = true;
+    try{ alive = isPastAlive(JSON.parse(comments[k])); }catch(e){}
+    if(activeIds.has(id) || !alive){ comments[k] = ''; changed.push(k); }
+  });
+  if(changed.length===0) return 0;
+  LSW('sc3_comments', comments);
+  for(let i=0;i<changed.length;i++){
+    showStatus(`出図済み工事を保存中... ${i+1}/${changed.length}件`);
+    await pushGasData(changed[i]);
+  }
+  showStatus('');
+  return changed.length;
+}
+function updatePastButton(){
+  const btn = document.getElementById('btn-past');
+  if(!btn) return;
+  const n = getPastData().length;
+  btn.classList.toggle('active', showPast);
+  btn.textContent = (showPast ? '📁 出図済みを表示中' : '📁 出図済みも表示') + (n ? `（${n}件）` : '');
+}
+function togglePast(){
+  showPast = !showPast;
+  populateFilters();
+  renderTable();
+}
+
 // ===== RENDER =====
 function getFiltered(){
   const q=fSearch.toLowerCase();
-  return PROJ_DATA.filter(p=>{
+  return getDisplayData().filter(p=>{
     const hasSeisakuOnly=p.seisaku&&p.seisaku.includes('設計')&&!p.seisaku.includes('製作');
     if(fSeisaku&&hasSeisakuOnly) return false;
     const mM=fMain==='all'
@@ -705,7 +836,8 @@ function renderTable(){
       const sk=wkAll.filter(r=>r.kubun.includes('新規')).length;
       const kz=wkAll.filter(r=>r.kubun.includes('改造')||r.kubun.includes('改')).length;
       const lbl=wk==='__NODATE__'?'📅 日付未定':`📅 週: ${fmtWeekLabel(wk)}`;
-      const sum=`<span class="week-summary"><span class="wk-shinki">新規 ${sk}工事</span>　<span class="wk-kaizo">改造 ${kz}工事</span>　出図予定</span>`;
+      const pc=showPast?getPastData().filter(r=>(getWeekMon(r.chakushu)||'__NODATE__')===wk).length:0;
+      const sum=`<span class="week-summary"><span class="wk-shinki">新規 ${sk}工事</span>　<span class="wk-kaizo">改造 ${kz}工事</span>　出図予定${pc?`　／　出図済 ${pc}工事`:''}</span>`;
       const tr=document.createElement('tr'); tr.className='week-label';
       tr.innerHTML=`<td colspan="15">${lbl}${sum}</td>`;
       tbody.appendChild(tr); lastWk=wk;
@@ -713,15 +845,16 @@ function renderTable(){
     const com=comments[p.id]||'',cd=commentDates[p.id]||'';
     const prg=progmarks[p.id]||'',gai=gaichuu[p.id]||'',gd=gaichuuDates[p.id]||'';
     const tr=document.createElement('tr');
+    if(p._past){ tr.className='past-row'; tr.title=`出図済み（出図完了日：${p.done||'不明'}）`; }
     tr.innerHTML=`
       <td class="col-hinshuu">${p.hinshuu}</td>
       <td class="col-kubun"><span class="kbn-badge ${kubunClass(p.kubun)}">${p.kubun}</span></td>
-      <td class="col-nouki"><span class="date-cell ${dateCls(p.nouki)}">${fmtDate(p.nouki)}</span></td>
+      <td class="col-nouki"><span class="date-cell ${p._past?'date-ok':dateCls(p.nouki)}">${fmtDate(p.nouki)}</span></td>
       <td class="col-rya">${p.ryakusho}</td>
       <td class="col-kojino">${p.kojino}</td>
       <td class="col-pjno">${p.pjno}</td>
       <td class="col-buhin">${p.buhinmei}</td>
-      <td class="col-chakushu"><span class="date-cell ${dateCls(p.chakushu)}">${fmtDate(p.chakushu)}</span></td>
+      <td class="col-chakushu"><span class="date-cell ${p._past?'date-ok':dateCls(p.chakushu)}">${fmtDate(p.chakushu)}</span>${p._past?`<span class="past-badge">出図済${p.done?' '+fmtDate(p.done):''}</span>`:''}</td>
       <td class="col-progress" style="text-align:center">
         <select id="prog-${p.id}" class="prog-select ${progCls(prg)}" onchange="setProg('${p.id}',this)">
           <option value=""  ${prg===''  ?'selected':''}></option>
@@ -753,6 +886,7 @@ function renderTable(){
     tbody.appendChild(tr);
   });
   updateCounts();
+  updatePastButton();
   setTimeout(()=>{ updateStickyOffsets(); syncFixedHeader(); restoreAllTaSizes(); }, 50);
 }
 function updateCounts(){
@@ -806,7 +940,7 @@ function openViewer(id){
   let url = urls3d[id] || '';
   if(!url){ alert('3DファイルのパスがURL欄に未登録です。\n編集モードでパスを入力してください。'); return; }
   url = resolveUrl3d(url);
-  const title = PROJ_DATA.find(p=>p.id===id)?.buhinmei || id;
+  const title = (PROJ_DATA.find(p=>p.id===id) || getAllPast().find(p=>p.id===id))?.buhinmei || id;
   document.getElementById('viewer-title').textContent = title;
 
   // スマホ判定
@@ -1106,6 +1240,7 @@ const COL_MAP = {
 };
 
 let pendingCSV=null;
+let pendingDoneRows=[];
 function previewCSV(input){
   const file=input.files[0]; if(!file) return;
   const prev=document.getElementById('csv-preview');
@@ -1137,9 +1272,21 @@ function previewCSV(input){
       const get=(row,key)=>idx[key]!==undefined?(row[idx[key]]||'').trim():'';
 
       const parsed=[];
+      const doneRows=[];
       for(let i=1;i<rows.length;i++){
         const r=rows[i];
-        if(get(r,'_c')) continue;                        // 出図完了済は除外
+        if(get(r,'_c')){                                 // 出図完了済は除外（過去表示用に控えておく）
+          const jd=get(r,'_j');
+          if(get(r,'id')&&(jd.includes('設計')||jd.includes('製作'))){
+            doneRows.push({
+              id:get(r,'id'), hinshuu:get(r,'hinshuu'), kubun:get(r,'kubun'), nouki:get(r,'nouki'),
+              ryakusho:get(r,'ryakusho'), pjno:get(r,'pjno'), buhinmei:get(r,'buhinmei'),
+              chakushu:get(r,'chakushu'), hikitori:get(r,'hikitori'), eigyo:get(r,'eigyo'),
+              sekkei:get(r,'sekkei'), seisaku:jd, done:get(r,'_c')
+            });
+          }
+          continue;
+        }
         const j=get(r,'_j');
         if(!j.includes('設計')&&!j.includes('製作')) continue;
         if(!get(r,'hinshuu').includes('工事中')) continue;
@@ -1163,6 +1310,7 @@ function previewCSV(input){
       // 出図予定日の昇順ソート（数値比較で確実に並べる）
       sortByDate(parsed);
       pendingCSV=parsed;
+      pendingDoneRows=doneRows;
       prev.className='modal-preview ok';
       prev.textContent=`✓ ${parsed.length} 件を検出｜コメント・進捗は保持、外注はCSVから更新されます`;
       applyBtn.disabled=false;
@@ -1176,6 +1324,8 @@ function previewCSV(input){
 }
 function applyCSV(){
   if(!pendingCSV) return;
+  const prevData=PROJ_DATA;          // 出図済み工事の保存用（反映前の一覧）
+  const doneRows=pendingDoneRows; pendingDoneRows=[];
   PROJ_DATA=sortByDate(pendingCSV);
   // CSVの外注予定&決定をgaichuuに反映
   PROJ_DATA.forEach(p => {
@@ -1204,6 +1354,9 @@ function applyCSV(){
     } else {
       showToast(`⚠ GAS保存に失敗しました。localStorageには保存済みです`);
     }
+    // 出図済みになった工事を過去表示用に保存
+    const pastN = await archiveDoneJobs(prevData, doneRows);
+    if(pastN>0) renderTable();
     // CSVの外注データをGASに送信
     for(const p of PROJ_DATA){
       if(p.gaichuuCsv) await pushGasData(p.id);
@@ -1256,7 +1409,7 @@ document.querySelectorAll('.modal-overlay').forEach(el=>el.addEventListener('cli
 
 // ===== 不要3Dファイル検出 =====
 function checkUnused3dFiles(){
-  const currentIds = new Set(PROJ_DATA.map(p=>p.id));
+  const currentIds = new Set([...PROJ_DATA, ...getPastData()].map(p=>p.id));  // 出図済み（表示期間内）の3Dは残す
   const unused = [];
   Object.entries(urls3d).forEach(([id, url])=>{
     if(url && !currentIds.has(id)){
@@ -1323,8 +1476,8 @@ function populateFilters(){
   const sv=ss.value, ev=es.value;
   ss.innerHTML='<option value="">設計担当：全員</option>';
   es.innerHTML='<option value="">営業担当：全員</option>';
-  [...new Set(PROJ_DATA.map(p=>p.sekkei).filter(Boolean))].sort().forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n; ss.appendChild(o); });
-  [...new Set(PROJ_DATA.map(p=>p.eigyo).filter(Boolean))].sort().forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n; es.appendChild(o); });
+  [...new Set(getDisplayData().map(p=>p.sekkei).filter(Boolean))].sort().forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n; ss.appendChild(o); });
+  [...new Set(getDisplayData().map(p=>p.eigyo).filter(Boolean))].sort().forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n; es.appendChild(o); });
   ss.value=sv; es.value=ev;
 }
 
